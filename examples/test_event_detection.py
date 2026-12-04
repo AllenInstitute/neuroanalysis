@@ -2,7 +2,7 @@ import pyqtgraph as pg
 from pyqtgraph.Qt import QtWidgets, QtCore
 import numpy as np
 from neuroanalysis.data import TSeries
-from neuroanalysis.ui.event_detection import EventDetector
+from neuroanalysis.ui.event_detection import EventDetector, EventPlotter
 from neuroanalysis.ui.plot_grid import PlotGrid
 
 
@@ -19,7 +19,7 @@ hs = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
 pt = pg.parametertree.ParameterTree(showHeader=False)
 
 params = pg.parametertree.Parameter.create(name='params', type='group', children=[
-    dict(name='data', type='list', values=trace_names),
+    dict(name='data', type='list', limits=trace_names),
     evd.params,
 ])
 
@@ -31,10 +31,10 @@ plots.set_shape(2, 1)
 plots.setXLink(plots[0, 0])
 hs.addWidget(plots)
 
-evd.set_plots(plots[0,0], plots[1,0])
+evp = EventPlotter(evd, plots[0,0], plots[1,0])
 
 def update(auto_range=False):
-    evd.process(traces[params['data']])
+    evp.process(traces[params['data']])
     if auto_range:
         plots[0,0].autoRange()
 

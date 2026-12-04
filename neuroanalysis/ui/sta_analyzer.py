@@ -3,7 +3,7 @@ import pyqtgraph as pg
 from pyqtgraph.Qt import QtWidgets, QtCore
 import pyqtgraph.parametertree as pt
 from .cell_selector import CellSelector
-from .event_detection import EventDetector
+from .event_detection import EventDetector, EventPlotter
 from .triggered_average import TriggeredAverager
 from ..data import TSeries
 
@@ -34,8 +34,9 @@ class STAAnalyzer(QtWidgets.QWidget):
         
         # setup spike detector
         self.spike_detector = EventDetector()
+        self.spike_detector.params['baseline', 'window'] = 10
         self.spike_detector.params['filter', 'cutoff'] = 10
-        self.spike_detector.params['deconv const'] = 700e-3
+        self.spike_detector.params['deconvolution', 'tau'] = 700e-3
         self.spike_detector.params['threshold'] = 2
 
         # setup averager
@@ -72,7 +73,7 @@ class STAAnalyzer(QtWidgets.QWidget):
         self.plt1 = pg.PlotWidget()
         self.plt2 = pg.PlotWidget()
         self.plt2.setXLink(self.plt1)
-        self.spike_detector.set_plots(self.plt1, self.plt2)
+        self.spike_plotter = EventPlotter(self.spike_detector, self.plt1, self.plt2)
 
         self.sta_imv = pg.ImageView()
         self.averager.set_imageview(self.sta_imv)
@@ -117,7 +118,7 @@ class STAAnalyzer(QtWidgets.QWidget):
         cell_id = self.cell_selector.selected_id()
         self.data = self.data_set.get_dff_traces([cell_id])
         trace = TSeries(self.data[1][0], time_values=self.data[0])
-        self.events = self.spike_detector.process(trace)
+        self.events = self.spike_plotter.process(trace)
         self.updateOutput()
         
     def updateOutput(self):

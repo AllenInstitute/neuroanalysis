@@ -133,3 +133,10 @@ def weighted_std(values, weights):
     average = np.average(values, weights=weights)
     variance = np.average((values-average)**2, weights=weights)
     return variance**0.5
+
+
+def robust_std(values):
+    """Return the standard deviation of *values* estimated from their median absolute deviation,
+    which is insensitive to outliers (such as events in a noisy signal).
+    """
+    return 1.4826 * np.median(np.abs(values - np.median(values)))
