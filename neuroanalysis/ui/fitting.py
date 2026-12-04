@@ -28,7 +28,7 @@ class FitExplorer(QtWidgets.QWidget):
                 dict(name='initial parameters', type='group'),
                 dict(name='constraints', type='group'),
                 dict(name='fit', type='action'),
-                dict(name='fit method', type='list', values=['leastsq', 'least_squares', 'brute'] + list(lmfit.minimizer.SCALAR_METHODS.keys())),
+                dict(name='fit method', type='list', value='leastsq', limits=['leastsq', 'least_squares', 'brute'] + list(lmfit.minimizer.SCALAR_METHODS.keys())),
                 dict(name='fit parameters', type='group'),
                 dict(name='chi squared', type='float', readonly=True),
                 dict(name='normalized RMS error', type='float', readonly=True),
@@ -154,7 +154,7 @@ class ConstraintParameter(pg.parametertree.parameterTypes.GroupParameter):
     def __init__(self, source_param):
         self.source = source_param
         pg.parametertree.parameterTypes.GroupParameter.__init__(self, name=self.source.name(), children=[
-            {'name': 'type', 'type': 'list', 'values': ['unconstrained', 'range', 'fixed']},
+            {'name': 'type', 'type': 'list', 'limits': ['unconstrained', 'range', 'fixed'], 'value': 'unconstrained'},
             {'name': 'min', 'type': 'float', 'visible': False, 'dec': True, 'minStep': 1e-12},
             {'name': 'max', 'type': 'float', 'visible': False, 'dec': True, 'minStep': 1e-12},
         ])

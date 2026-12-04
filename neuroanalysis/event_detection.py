@@ -71,7 +71,7 @@ def zero_crossing_events(data, min_length=3, min_peak=0.0, min_sum=0.0, noise_th
     
     ## find all 0 crossings
     mask = data1 > 0
-    diff = mask[1:] - mask[:-1]  ## mask is True every time the trace crosses 0 between i and i+1
+    diff = mask[1:] ^ mask[:-1]  ## mask is True every time the trace crosses 0 between i and i+1
     times1 = np.argwhere(diff)[:, 0]  ## index of each point immediately before crossing.
     
     times = np.empty(len(times1)+2, dtype=times1.dtype)  ## add first/last indexes to list of crossing times
@@ -113,7 +113,7 @@ def zero_crossing_events(data, min_length=3, min_peak=0.0, min_sum=0.0, noise_th
     if xvals is not None:
         events['time'] = xvals[events['index']]
     
-    if noise_threshold > 0:
+    if noise_threshold is not None and noise_threshold > 0:
         ## Fit gaussian to peak in size histogram, use fit sigma as criteria for noise rejection
         stdev = measureNoise(data1)
         #p.mark('measureNoise')
@@ -292,18 +292,17 @@ def threshold_events(trace, threshold, adjust_times=True, baseline=0.0, omit_end
 
     # add in timing information if available:
     if trace.has_timing:
+        time_values = trace.time_values
         for ev in events:
             i1 = ev['index']
             i2 = i1 + ev['len']
             ev['time'] = trace.time_at(i1)
             ev['duration'] = trace.time_at(i2) - ev['time']
-            ev['area'] = trapezoid(y=data1[i1:i2], x=trace.time_values[i1:i2])
+            ev['area'] = trapezoid(y=data1[i1:i2], x=time_values[i1:i2])
             ev['peak_time'] = trace.time_at(ev['peak_index'])
     else:
-        ev['time'] = np.nan
-        ev['duration'] = np.nan
-        ev['area'] = np.nan
-        ev['peak_time'] = np.nan
+        for field in ('time', 'duration', 'area', 'peak_time'):
+            events[field] = np.nan
 
     return events
 

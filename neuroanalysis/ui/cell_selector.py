@@ -18,7 +18,7 @@ class CellSelector(QtCore.QObject):
     def __init__(self):
         QtCore.QObject.__init__(self)
         self.params = pt.Parameter(name='Cell selection', type='group', children=[
-            {'name': 'cell id', 'type': 'list', 'value': None, 'values': {'': None}},
+            {'name': 'cell id', 'type': 'list', 'value': None, 'limits': {'': None}},
         ])
         self.fluor_img = None
         self.roi_img = None

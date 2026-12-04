@@ -11,7 +11,7 @@ class TriggeredAverager(QtCore.QObject):
     def __init__(self):
         QtCore.QObject.__init__(self)
         self.params = pt.Parameter(name='Triggered Average', type='group', children=[
-            {'name': 'on/off', 'type': 'list', 'values': ['any', 'on', 'off']},
+            {'name': 'on/off', 'type': 'list', 'limits': ['any', 'on', 'off'], 'value': 'any'},
             {'name': 'delay', 'type': 'float', 'value': -0.2, 'suffix': 's', 'siPrefix': True, 'step': 50e-3},
             {'name': 'delay range', 'type': 'float', 'value': 1.0, 'limits': [0,None], 'suffix': 's', 'siPrefix': True, 'step': 50e-3},
             {'name': 'blur STA', 'type': 'float', 'value': 1.0, 'limits': [0,None], 'step': 0.5},
