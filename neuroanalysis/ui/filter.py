@@ -13,10 +13,10 @@ class SignalFilter(QtCore.QObject):
     """
     def __init__(self):
         self.params = pt.Parameter.create(name='filter', type='bool', value=True, children=[
-            #{'name': 'filter type', 'type': 'list', 'values': ['bessel', 'butterworth']},
+            #{'name': 'filter type', 'type': 'list', 'limits': ['bessel', 'butterworth']},
             {'name': 'cutoff', 'type': 'float', 'value': 1000, 'step': 0.5, 'minStep': 1e-3, 'dec': True, 'limits': [0, None], 'suffix': 'Hz', 'siPrefix': True},
             {'name': 'order', 'type': 'int', 'value': 4, 'step': 1, 'limits': [1, None]},
-            {'name': 'passband', 'type': 'list', 'values': ['low', 'high']},
+            {'name': 'passband', 'type': 'list', 'limits': ['low', 'high'], 'value': 'low'},
         ])
         
     def process(self, trace):

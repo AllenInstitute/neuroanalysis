@@ -27,7 +27,7 @@ class AnalyzerView(QtWidgets.QWidget):
             #{'name': 'average', 'type': 'bool', 'value': False},
             
             # Dropdown list
-            #{'name': 'average', 'type': 'list', 'values': ["option 1", "option 2", "option 3"]},
+            #{'name': 'average', 'type': 'list', 'limits': ["option 1", "option 2", "option 3"]},
             
         ])
         self.params.sigTreeStateChanged.connect(self._update_plots)
