@@ -1,3 +1,4 @@
+import inspect
 import numbers
 
 import numpy as np
@@ -383,6 +384,61 @@ class Stimulus(object):
         state = {'schema_version': STIMULUS_SCHEMA_VERSION}
         state.update(self._save_state())
         return state
+
+    @classmethod
+    def state_from_args(cls, args, inputs=None, items=()):
+        """Return what ``save()`` gives for ``cls(**args)`` with *inputs* and *items*, without constructing it.
+
+        Argument values are not validated, so this also records parameters the constructor would
+        reject (for example, overlapping pulses in a SquarePulseTrain); such a state cannot be
+        loaded until its values are valid.
+
+        Parameters
+        ----------
+        args : dict
+            Constructor arguments, keyed by names in ``cls._attributes``. Missing arguments take
+            the constructor's defaults; a missing argument without a default raises TypeError.
+            Note that a default the constructor replaces (Noise's ``seed=None``) is saved as given.
+        inputs : dict | None
+            Saved state of each named input in ``cls._inputs``.
+        items : list
+            Saved states of child items, as if appended after construction.
+
+        Nested input and item states may be roots (from ``save()`` or this method) or nested
+        states; their ``schema_version`` is checked and removed, as only the root carries it.
+        """
+        unknown = set(args) - set(cls._attributes)
+        if unknown:
+            raise TypeError("%s has no arguments %s" % (cls.__name__, sorted(unknown)))
+        inputs = inputs or {}
+        if set(inputs) != set(cls._inputs):
+            raise TypeError("%s requires inputs %s; got %s" % (cls.__name__, cls._inputs, sorted(inputs)))
+        params = inspect.signature(cls.__init__).parameters
+        all_args = {}
+        for name in cls._attributes:
+            if name in args:
+                all_args[name] = args[name]
+            elif name in params and params[name].default is not inspect.Parameter.empty:
+                all_args[name] = params[name].default
+            else:
+                raise TypeError("%s requires argument %r" % (cls.__name__, name))
+        state = {'schema_version': STIMULUS_SCHEMA_VERSION}
+        state.update(cls._state_from_args(
+            all_args,
+            {name: cls._nested_state(s) for name, s in inputs.items()},
+            [cls._nested_state(s) for s in items],
+        ))
+        return state
+
+    @staticmethod
+    def _nested_state(state):
+        # strip the root-only schema_version from a state that will be nested in another
+        if 'schema_version' not in state:
+            return state
+        if state['schema_version'] != STIMULUS_SCHEMA_VERSION:
+            raise ValueError("cannot nest a stimulus state with schema version %s in version %d"
+                             % (state['schema_version'], STIMULUS_SCHEMA_VERSION))
+        return {k: v for k, v in state.items() if k != 'schema_version'}
 
     def _save_state(self):
         # unversioned state of this stimulus and its descendants
