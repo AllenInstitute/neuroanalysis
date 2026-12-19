@@ -731,7 +731,8 @@ class SquarePulseTrain(Stimulus):
     amplitude : float
         The amplitude of a single pulse.
     interval : float
-        The time in seconds between the onset of adjacent pulses.
+        The time in seconds between the onset of adjacent pulses. Must be >= *pulse_duration* when
+        *n_pulses* > 1, so pulses don't overlap.
     description : str
         Optional string describing the stimulus.
     units : str | None
@@ -745,7 +746,7 @@ class SquarePulseTrain(Stimulus):
         n_pulses = int(n_pulses)
         if n_pulses < 1:
             raise ValueError("n_pulses must be a positive integer")
-        if interval < pulse_duration:
+        if n_pulses > 1 and interval < pulse_duration:
             raise ValueError("interval must be >= pulse_duration (pulses would overlap)")
         self.n_pulses = n_pulses
         self.pulse_duration = pulse_duration

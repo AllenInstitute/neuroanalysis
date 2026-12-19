@@ -379,6 +379,17 @@ def test_validation():
         stimuli.SquarePulseSeries(start_time=0, pulse_times=[0, 0.1], pulse_durations=[0.01], amplitudes=[1, 1])
 
 
+def test_single_pulse_train_interval_shorter_than_pulse():
+    # nothing can overlap a single pulse, so its interval may be shorter than the pulse
+    train = stimuli.SquarePulseTrain(start_time=0.01, n_pulses=1, pulse_duration=0.015, amplitude=2.0, interval=0.005)
+    pulse = stimuli.SquarePulse(start_time=0.01, duration=0.015, amplitude=2.0)
+    np.testing.assert_array_equal(train.eval(n_pts=100, sample_rate=1000).data,
+                                  pulse.eval(n_pts=100, sample_rate=1000).data)
+    loaded = stimuli.Stimulus.load(json.loads(json.dumps(train.save())))
+    assert loaded == train
+    assert loaded.interval == 0.005
+
+
 def test_find_noisy_square_pulses():
     dt = 0.0002
     np.random.seed(54321)

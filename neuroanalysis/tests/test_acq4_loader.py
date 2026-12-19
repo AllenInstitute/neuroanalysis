@@ -94,7 +94,7 @@ def test_legacy_pulse():
     assert isinstance(pulse, stimuli.SquarePulse)
     assert (pulse.start_time, pulse.duration, pulse.amplitude) == (0.01, 0.02, -0.01)
     assert pulse.description == 'Pulse'
-    assert pulse.units == 'V'
+    assert pulse.units is None  # units are on the root only, as acq4's generator records them
 
 
 def test_legacy_pulse_train_period_and_interpulse_length():
@@ -146,13 +146,18 @@ def test_legacy_sequenced_sum_train(affect, attr, expected):
 
 def test_legacy_single_pulse_longer_than_period():
     # the legacy generator allowed this; the period doesn't affect a single pulse's waveform
-    state = multiclamp_state({'PulseTrain': legacy_train(0.1, 0.02, 1.0, 1, period=0.01)})
-    train = legacy_stimulus(state).items[0]
-    assert (train.n_pulses, train.pulse_duration, train.interval) == (1, 0.02, 0.02)
+    state = multiclamp_state({'PulseTrain': legacy_train(0.01, 0.015, 1.0, 1, period=0.02)})
+    for period in (0.005, 0.02):
+        stim = legacy_stimulus(state, {'PulseTrain_period': period})
+        train = stim.items[0]
+        assert (train.n_pulses, train.pulse_duration, train.interval) == (1, 0.015, period)
+        expected = stimuli.SquarePulse(start_time=0.01, duration=0.015, amplitude=1.0)
+        assert np.array_equal(stim.eval(n_pts=100, sample_rate=1000).data,
+                              expected.eval(n_pts=100, sample_rate=1000).data)
     # also when this trial's sequence value makes it a single pulse
     state = multiclamp_state({'PulseTrain': legacy_train(0.1, 0.005, 1.0, 3, period=0.01)})
     train = legacy_stimulus(state, {'PulseTrain_pulse_number': 1.0, 'PulseTrain_length': 0.02}).items[0]
-    assert (train.n_pulses, train.pulse_duration, train.interval) == (1, 0.02, 0.02)
+    assert (train.n_pulses, train.pulse_duration, train.interval) == (1, 0.02, 0.01)
 
 
 def test_legacy_missing_param_takes_default():
@@ -185,9 +190,8 @@ def test_legacy_holding(checked_holding, recorded, expected):
         assert [type(i) for i in stim.items] == [stimuli.SquarePulse]
     else:
         offset = stim.items[0]
-        assert isinstance(offset, stimuli.Offset)
-        assert offset.amplitude == expected
-        assert offset.units == 'V'
+        assert offset == stimuli.Offset(expected, description='holding')
+        assert stim.units == 'V'
         assert stim.eval(n_pts=100, sample_rate=1000).data[0] == expected
 
 
@@ -195,7 +199,7 @@ def test_legacy_daq_clamp_state():
     state = daq_clamp_state({'Pulse': legacy_pulse(0.01, 0.02, 1e-10)}, holding=5e-11)
     stim = legacy_stimulus(state, {'command.Pulse_amplitude': 2e-10}, units='A')
     offset, pulse = stim.items
-    assert offset.amplitude == 5e-11 and offset.units == 'A'
+    assert offset.amplitude == 5e-11 and stim.units == 'A'
     assert pulse.amplitude == 2e-10
 
 
