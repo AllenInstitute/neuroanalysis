@@ -379,6 +379,17 @@ def test_validation():
         stimuli.SquarePulseSeries(start_time=0, pulse_times=[0, 0.1], pulse_durations=[0.01], amplitudes=[1, 1])
 
 
+def test_single_pulse_train_interval_shorter_than_pulse():
+    # nothing can overlap a single pulse, so its interval may be shorter than the pulse
+    train = stimuli.SquarePulseTrain(start_time=0.01, n_pulses=1, pulse_duration=0.015, amplitude=2.0, interval=0.005)
+    pulse = stimuli.SquarePulse(start_time=0.01, duration=0.015, amplitude=2.0)
+    np.testing.assert_array_equal(train.eval(n_pts=100, sample_rate=1000).data,
+                                  pulse.eval(n_pts=100, sample_rate=1000).data)
+    loaded = stimuli.Stimulus.load(json.loads(json.dumps(train.save())))
+    assert loaded == train
+    assert loaded.interval == 0.005
+
+
 def test_find_noisy_square_pulses():
     dt = 0.0002
     np.random.seed(54321)
@@ -1084,6 +1095,130 @@ def test_schema_version():
     future = dict(state, schema_version=stimuli.STIMULUS_SCHEMA_VERSION + 1)
     with pytest.raises(ValueError, match="schema version"):
         stimuli.Stimulus.load(future)
+
+
+# --- saved state from constructor arguments ---
+
+# (class, args, {input name: spec}, [item specs])
+_SINE_DUTY = (stimuli.Sine, dict(start_time=0, duration=0.4, frequency=2.0, amplitude=0.4, offset=0.5), {}, [])
+_PULSE = (stimuli.SquarePulse, dict(start_time=0.01, duration=0.02, amplitude=-1.0, units='A'), {}, [])
+_TRAIN = (stimuli.SquarePulseTrain, dict(
+    start_time=0.1, n_pulses=np.int64(4), pulse_duration=0.005, amplitude=np.float64(-3.0), interval=0.02,
+    description="train", units='V'), {}, [])
+_PWM = (stimuli.Pwm, dict(start_time=0.5, duration=0.4, period=0.04, amplitude=2.0), {'duty': _SINE_DUTY}, [])
+_FILTER = (stimuli.Filter, dict(filter_type='bessel', cutoff=50.0, order=2, start_time=0.02), {'input': _PULSE}, [])
+_STATE_CASES = {
+    'stimulus': (stimuli.Stimulus, dict(description="root", start_time=0.05, units='A'), {}, [
+        _PULSE, _TRAIN, _PWM, _FILTER, (stimuli.Stimulus, dict(description="nested"), {}, [_PULSE]),
+    ]),
+    'stimulus_defaults': (stimuli.Stimulus, {}, {}, []),
+    'offset': (stimuli.Offset, dict(amplitude=-1.5, start_time=0.3, description="holding", units='A'), {}, []),
+    'square_pulse': _PULSE,
+    'square_pulse_train': _TRAIN,
+    'square_pulse_series': (stimuli.SquarePulseSeries, dict(
+        start_time=0.02, pulse_times=np.array([0, 0.03]), pulse_durations=(0.01, 0.015),
+        amplitudes=[np.float64(0.6), -0.6]), {}, []),
+    'ramp': (stimuli.Ramp, dict(start_time=0.2, duration=0.1, slope=10.0, offset=0.25), {}, []),
+    'sine_defaults': (stimuli.Sine, dict(start_time=0.35, duration=0.1, frequency=20.0, amplitude=0.3), {}, []),
+    'chirp': (stimuli.Chirp, dict(
+        start_time=0.5, duration=0.3, start_frequency=5.0, end_frequency=50.0, amplitude=0.4, phase=0.2, offset=-0.1), {}, []),
+    'psp': (stimuli.Psp, dict(start_time=0.85, rise_time=0.003, decay_tau=0.01, amplitude=0.7, rise_power=2.5), {}, []),
+    'noise': (stimuli.Noise, dict(start_time=0.1, duration=0.3, sigma=0.5, noise_type='pink', seed=7), {}, []),
+    'pwm': _PWM,
+    'filter': _FILTER,
+    'filter_of_pwm': (stimuli.Filter, dict(filter_type='gaussian', cutoff=200.0, start_time=1.0), {'input': _PWM}, []),
+}
+
+
+def _spec_stim(spec):
+    cls, args, inputs, items = spec
+    stim = cls(**args, **{name: _spec_stim(s) for name, s in inputs.items()})
+    for item in items:
+        stim.append_item(_spec_stim(item))
+    return stim
+
+
+def _spec_state(spec):
+    cls, args, inputs, items = spec
+    # inputs are passed as roots and items as nested states; both forms are accepted
+    item_states = [{k: v for k, v in _spec_state(s).items() if k != 'schema_version'} for s in items]
+    return cls.state_from_args(args, inputs={name: _spec_state(s) for name, s in inputs.items()}, items=item_states)
+
+
+def _spec_classes(spec):
+    cls, args, inputs, items = spec
+    yield cls
+    for s in list(inputs.values()) + items:
+        yield from _spec_classes(s)
+
+
+def test_state_from_args_covers_all_classes():
+    covered = {cls for spec in _STATE_CASES.values() for cls in _spec_classes(spec)}
+    covered.add(stimuli.LazyLoadStimulus)  # see test_state_from_args_lazy_load
+    defined = {c for c in vars(stimuli).values() if isinstance(c, type) and issubclass(c, stimuli.Stimulus)}
+    assert defined <= covered
+
+
+@pytest.mark.parametrize('name', list(_STATE_CASES))
+def test_state_from_args_matches_save(name):
+    stim = _spec_stim(_STATE_CASES[name])
+    state = _spec_state(_STATE_CASES[name])
+    assert state == stim.save()
+    assert json.loads(json.dumps(state)) == state
+    assert stimuli.Stimulus.load(state) == stim
+
+
+def test_state_from_args_lazy_load():
+    items = [
+        stimuli.SquarePulse(start_time=0.1, duration=0.05, amplitude=2.0, units='A'),
+        stimuli.Offset(amplitude=0.5, start_time=0.3, units='A'),
+    ]
+    item_states = [item.save() for item in items]
+    args = dict(description="lazy", start_time=0.2, units='A')
+    stim = stimuli.LazyLoadStimulus(**args, loader=FakeLoader({'rec1': items}), source='rec1')
+    state = stimuli.LazyLoadStimulus.state_from_args(args, items=item_states)
+    assert state == stim.save()
+    assert state['type'] == 'Stimulus'
+
+
+def test_state_from_args_invalid_values():
+    train_args = dict(start_time=0.1, n_pulses=3, pulse_duration=0.02, amplitude=1.0, interval=0.01)
+    with pytest.raises(ValueError, match="overlap"):
+        stimuli.SquarePulseTrain(**train_args)
+    duty_args = dict(start_time=0, duration=0.1, frequency=-1.0, amplitude=1.0)
+    state = stimuli.Stimulus.state_from_args({'description': "mid-edit"}, items=[
+        stimuli.SquarePulseTrain.state_from_args(train_args),
+        stimuli.Pwm.state_from_args(
+            dict(start_time=0, duration=-0.1, period=0, amplitude=1.0),
+            inputs={'duty': stimuli.Sine.state_from_args(duty_args)}),
+    ])
+    assert json.loads(json.dumps(state)) == state
+    train_state, pwm_state = state['items']
+    assert train_state['args'] == dict(train_args, description="square pulse train", units=None)
+    assert pwm_state['args']['period'] == 0
+    assert pwm_state['inputs']['duty']['args']['frequency'] == -1.0
+    with pytest.raises(ValueError):
+        stimuli.Stimulus.load(state)
+
+    # the same state loads once its values are valid
+    train_state['args']['interval'] = 0.05
+    pwm_state['args'].update(duration=0.1, period=0.01)
+    pwm_state['inputs']['duty']['args']['frequency'] = 1.0
+    assert stimuli.Stimulus.load(state).save() == state
+
+
+def test_state_from_args_structure_errors():
+    with pytest.raises(TypeError, match="no arguments"):
+        stimuli.SquarePulse.state_from_args(dict(start_time=0, duration=1, amplitude=1, width=2))
+    with pytest.raises(TypeError, match="requires argument 'amplitude'"):
+        stimuli.SquarePulse.state_from_args(dict(start_time=0, duration=1))
+    with pytest.raises(TypeError, match="requires inputs"):
+        stimuli.Pwm.state_from_args(dict(start_time=0, duration=1, period=0.1, amplitude=1))
+    with pytest.raises(TypeError, match="requires inputs"):
+        stimuli.Offset.state_from_args(dict(amplitude=1), inputs={'duty': stimuli.Offset(amplitude=1).save()})
+    future = dict(stimuli.Offset(amplitude=1).save(), schema_version=stimuli.STIMULUS_SCHEMA_VERSION + 1)
+    with pytest.raises(ValueError, match="schema version"):
+        stimuli.Stimulus.state_from_args({}, items=[future])
 
 
 # --- Noise ---

@@ -1,3 +1,4 @@
+import inspect
 import numbers
 
 import numpy as np
@@ -384,17 +385,79 @@ class Stimulus(object):
         state.update(self._save_state())
         return state
 
+    @classmethod
+    def state_from_args(cls, args, inputs=None, items=()):
+        """Return what ``save()`` gives for ``cls(**args)`` with *inputs* and *items*, without constructing it.
+
+        Argument values are not validated, so this also records parameters the constructor would
+        reject (for example, overlapping pulses in a SquarePulseTrain); such a state cannot be
+        loaded until its values are valid.
+
+        Parameters
+        ----------
+        args : dict
+            Constructor arguments, keyed by names in ``cls._attributes``. Missing arguments take
+            the constructor's defaults; a missing argument without a default raises TypeError.
+            Note that a default the constructor replaces (Noise's ``seed=None``) is saved as given.
+        inputs : dict | None
+            Saved state of each named input in ``cls._inputs``.
+        items : list
+            Saved states of child items, as if appended after construction.
+
+        Nested input and item states may be roots (from ``save()`` or this method) or nested
+        states; their ``schema_version`` is checked and removed, as only the root carries it.
+        """
+        unknown = set(args) - set(cls._attributes)
+        if unknown:
+            raise TypeError("%s has no arguments %s" % (cls.__name__, sorted(unknown)))
+        inputs = inputs or {}
+        if set(inputs) != set(cls._inputs):
+            raise TypeError("%s requires inputs %s; got %s" % (cls.__name__, cls._inputs, sorted(inputs)))
+        params = inspect.signature(cls.__init__).parameters
+        all_args = {}
+        for name in cls._attributes:
+            if name in args:
+                all_args[name] = args[name]
+            elif name in params and params[name].default is not inspect.Parameter.empty:
+                all_args[name] = params[name].default
+            else:
+                raise TypeError("%s requires argument %r" % (cls.__name__, name))
+        state = {'schema_version': STIMULUS_SCHEMA_VERSION}
+        state.update(cls._state_from_args(
+            all_args,
+            {name: cls._nested_state(s) for name, s in inputs.items()},
+            [cls._nested_state(s) for s in items],
+        ))
+        return state
+
+    @staticmethod
+    def _nested_state(state):
+        # strip the root-only schema_version from a state that will be nested in another
+        if 'schema_version' not in state:
+            return state
+        if state['schema_version'] != STIMULUS_SCHEMA_VERSION:
+            raise ValueError("cannot nest a stimulus state with schema version %s in version %d"
+                             % (state['schema_version'], STIMULUS_SCHEMA_VERSION))
+        return {k: v for k, v in state.items() if k != 'schema_version'}
+
     def _save_state(self):
-        # unversioned state of this stimulus and its descendants; subclasses override this, not save()
-        state = {
-            'type': self.type,
-            'args': {'start_time': float(self.start_time)},
-        }
-        for name in self._attributes:
-            state['args'][name] = self._save_value(getattr(self, name))
-        state['items'] = [item._save_state() for item in self.items]
-        if self._inputs:
-            state['inputs'] = {name: stim._save_state() for name, stim in self.inputs.items()}
+        # unversioned state of this stimulus and its descendants
+        return self._state_from_args(
+            {name: getattr(self, name) for name in self._attributes},
+            {name: stim._save_state() for name, stim in self.inputs.items()},
+            (item._save_state() for item in self.items),
+        )
+
+    @classmethod
+    def _state_from_args(cls, args, inputs, items):
+        # unversioned state from attribute values and already-saved input and item states (an
+        # iterable, consumed only if saved); subclasses override this, not save() or _save_state()
+        state = {'type': cls.__name__, 'args': {'start_time': None}}  # start_time first in the saved args
+        for name in cls._attributes:
+            state['args'][name] = cls._save_value(args[name])
+        state['items'] = list(items)
+        if cls._inputs:
+            state['inputs'] = {name: inputs[name] for name in cls._inputs}
         return state
 
     @classmethod
@@ -473,9 +536,10 @@ class LazyLoadStimulus(Stimulus):
                 self.insert_item(i, item)
         return tuple(self._items)
 
-    def _save_state(self):
+    @classmethod
+    def _state_from_args(cls, args, inputs, items):
         # saved as a plain Stimulus containing the loaded items; the loader is not serializable
-        state = Stimulus._save_state(self)
+        state = super()._state_from_args(args, inputs, items)
         state['type'] = 'Stimulus'
         return state
 
@@ -667,7 +731,8 @@ class SquarePulseTrain(Stimulus):
     amplitude : float
         The amplitude of a single pulse.
     interval : float
-        The time in seconds between the onset of adjacent pulses.
+        The time in seconds between the onset of adjacent pulses. Must be >= *pulse_duration* when
+        *n_pulses* > 1, so pulses don't overlap.
     description : str
         Optional string describing the stimulus.
     units : str | None
@@ -681,7 +746,7 @@ class SquarePulseTrain(Stimulus):
         n_pulses = int(n_pulses)
         if n_pulses < 1:
             raise ValueError("n_pulses must be a positive integer")
-        if interval < pulse_duration:
+        if n_pulses > 1 and interval < pulse_duration:
             raise ValueError("interval must be >= pulse_duration (pulses would overlap)")
         self.n_pulses = n_pulses
         self.pulse_duration = pulse_duration
@@ -706,10 +771,9 @@ class SquarePulseTrain(Stimulus):
         """
         return [item.start_time for item in self.items]
 
-    def _save_state(self):
-        state = Stimulus._save_state(self)
-        state['items'] = []  # don't save auto-generated items
-        return state
+    @classmethod
+    def _state_from_args(cls, args, inputs, items):
+        return super()._state_from_args(args, inputs, ())  # don't save auto-generated items
         
 
 class SquarePulseSeries(Stimulus):
@@ -751,10 +815,9 @@ class SquarePulseSeries(Stimulus):
         """
         return [t + self.global_start_time for t in self.pulse_times]
 
-    def _save_state(self):
-        state = Stimulus._save_state(self)
-        state['items'] = []  # don't save auto-generated items
-        return state
+    @classmethod
+    def _state_from_args(cls, args, inputs, items):
+        return super()._state_from_args(args, inputs, ())  # don't save auto-generated items
         
 
 class Ramp(Stimulus):

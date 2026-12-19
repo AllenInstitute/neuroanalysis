@@ -2,6 +2,7 @@ from datetime import datetime
 from neuroanalysis.data.loaders.loaders import DatasetLoader
 from acq4.util import DataManager
 from acq4.analysis.dataModels import PatchEPhys
+from neuroanalysis.data.loaders.acq4_stimulus import LegacyStateError, legacy_item_stimulus, prepend_holding
 from neuroanalysis.data.dataset import Recording, SyncRecording, TSeries, PatchClampRecording
 import neuroanalysis.stimuli as stimuli
 
@@ -231,9 +232,10 @@ def legacy_stimulus(dev_state, seq_values=None, description='stimulus', units=No
     *seq_values* maps device sequence names (``'Pulse_length'``, ``'command.Pulse_length'``) to this
     trial's values; sequenced parameters missing from it take their default ``value``.
     *holding* is the recorded command holding (``.ma`` ``info[-1]['DAQ']['command']['holding']``);
-    it becomes an Offset when nonzero. If None, ``holdingSpin`` is used when ``holdingCheck`` is set.
-    Returns None if there is no generator state. Raises NotImplementedError for advanced-mode or
-    versioned states and unknown item types.
+    if None, ``holdingSpin`` is used when ``holdingCheck`` is set. It is added by `prepend_holding`, and
+    items are built by `legacy_item_stimulus`, as acq4's stimulus generator builds them from the same
+    state; *units* is set on the root only, as there. Returns None if there is no generator state.
+    Raises NotImplementedError for advanced-mode or versioned states and unknown item types or parameters.
     """
     seq_values = seq_values or {}
     chan_state, prefix = dev_state, ''
@@ -252,31 +254,14 @@ def legacy_stimulus(dev_state, seq_values=None, description='stimulus', units=No
     if holding is None and chan_state.get('holdingCheck'):
         holding = chan_state['holdingSpin']
     items = []
-    if holding:
-        items.append(stimuli.Offset(holding, description='holding', units=units))
     for name, item in stim_state.items():
-        items.append(_legacy_item(name, item, prefix, seq_values, units))
-    return stimuli.Stimulus(description, items=items, units=units)
-
-
-def _legacy_item(name, item, prefix, seq_values, units):
-    def value(param):
-        return seq_values.get(f'{prefix}{name}_{param}', item[param]['value'])
-
-    start, length, amp = value('start'), value('length'), value('amplitude')
-    # a sequenced 'sum' (length * amplitude) overrides the parameter it affects
-    sum_key = f'{prefix}{name}_sum'
-    if sum_key in seq_values:
-        if item['sum'].get('affect', 'length') == 'length':
-            length = seq_values[sum_key] / amp
-        else:
-            amp = seq_values[sum_key] / length
-
-    kind = item.get('type')
-    if kind == 'pulse':
-        return stimuli.SquarePulse(start, length, amp, description=name, units=units)
-    if kind == 'pulseTrain':
-        interval = value('period') if 'period' in item else value('interpulse_length')
-        n_pulses = int(round(value('pulse_number')))
-        return stimuli.SquarePulseTrain(start, n_pulses, length, amp, interval, description=name, units=units)
-    raise NotImplementedError(f'Unknown legacy stimulus type {kind!r} for item {name!r}.')
+        # this trial's sequence values, keyed by legacy param name
+        values = {param: seq_values[key] for param in item if (key := f'{prefix}{name}_{param}') in seq_values}
+        try:
+            items.append(legacy_item_stimulus(name, item, values))
+        except LegacyStateError as exc:
+            raise NotImplementedError(str(exc)) from exc
+    stimulus = stimuli.Stimulus(description, items=items, units=units)
+    if holding is not None:
+        prepend_holding(stimulus, holding)
+    return stimulus
