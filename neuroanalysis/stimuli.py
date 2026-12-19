@@ -385,16 +385,23 @@ class Stimulus(object):
         return state
 
     def _save_state(self):
-        # unversioned state of this stimulus and its descendants; subclasses override this, not save()
-        state = {
-            'type': self.type,
-            'args': {'start_time': float(self.start_time)},
-        }
-        for name in self._attributes:
-            state['args'][name] = self._save_value(getattr(self, name))
-        state['items'] = [item._save_state() for item in self.items]
-        if self._inputs:
-            state['inputs'] = {name: stim._save_state() for name, stim in self.inputs.items()}
+        # unversioned state of this stimulus and its descendants
+        return self._state_from_args(
+            {name: getattr(self, name) for name in self._attributes},
+            {name: stim._save_state() for name, stim in self.inputs.items()},
+            (item._save_state() for item in self.items),
+        )
+
+    @classmethod
+    def _state_from_args(cls, args, inputs, items):
+        # unversioned state from attribute values and already-saved input and item states (an
+        # iterable, consumed only if saved); subclasses override this, not save() or _save_state()
+        state = {'type': cls.__name__, 'args': {'start_time': None}}  # start_time first in the saved args
+        for name in cls._attributes:
+            state['args'][name] = cls._save_value(args[name])
+        state['items'] = list(items)
+        if cls._inputs:
+            state['inputs'] = {name: inputs[name] for name in cls._inputs}
         return state
 
     @classmethod
@@ -473,9 +480,10 @@ class LazyLoadStimulus(Stimulus):
                 self.insert_item(i, item)
         return tuple(self._items)
 
-    def _save_state(self):
+    @classmethod
+    def _state_from_args(cls, args, inputs, items):
         # saved as a plain Stimulus containing the loaded items; the loader is not serializable
-        state = Stimulus._save_state(self)
+        state = super()._state_from_args(args, inputs, items)
         state['type'] = 'Stimulus'
         return state
 
@@ -706,10 +714,9 @@ class SquarePulseTrain(Stimulus):
         """
         return [item.start_time for item in self.items]
 
-    def _save_state(self):
-        state = Stimulus._save_state(self)
-        state['items'] = []  # don't save auto-generated items
-        return state
+    @classmethod
+    def _state_from_args(cls, args, inputs, items):
+        return super()._state_from_args(args, inputs, ())  # don't save auto-generated items
         
 
 class SquarePulseSeries(Stimulus):
@@ -751,10 +758,9 @@ class SquarePulseSeries(Stimulus):
         """
         return [t + self.global_start_time for t in self.pulse_times]
 
-    def _save_state(self):
-        state = Stimulus._save_state(self)
-        state['items'] = []  # don't save auto-generated items
-        return state
+    @classmethod
+    def _state_from_args(cls, args, inputs, items):
+        return super()._state_from_args(args, inputs, ())  # don't save auto-generated items
         
 
 class Ramp(Stimulus):
